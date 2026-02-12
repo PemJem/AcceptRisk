@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tenable SC Risk Rules Manager</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <div class="container">
+        <h1>Tenable SC Risk Rules Manager</h1>
+        <p>Zarządzanie regułami AcceptRiskRule i RecastRiskRule przez API</p>
+      </div>
+    </header>
+
+    <main class="container app-shell">
+      <nav class="tabs" role="tablist">
+        <button class="tab is-active" data-tab="config">⚙ Konfiguracja</button>
+        <button class="tab" data-tab="accept">🛡 Accept Risk</button>
+        <button class="tab" data-tab="recast">⚠ Recast Risk</button>
+        <button class="tab" data-tab="history">🕒 Historia</button>
+      </nav>
+
+      <section id="config" class="panel is-active">
+        <h2>Konfiguracja Tenable Security Center</h2>
+        <p>Skonfiguruj połączenie z API Tenable SC</p>
+
+        <form class="form-grid" id="config-form">
+          <label>Base URL *
+            <input id="base-url" type="text" placeholder="https://sc.company.local" />
+          </label>
+          <small>Pełny URL bez /rest. Tutaj wpisujesz dane API: Base URL + Access Key + Secret Key.</small>
+
+          <div class="split">
+            <label>Access Key *
+              <input id="access-key" type="password" placeholder="Wpisz Access Key" />
+            </label>
+            <label>Secret Key *
+              <input id="secret-key" type="password" placeholder="Wpisz Secret Key" />
+            </label>
+          </div>
+
+          <div class="actions">
+            <button id="save-config" type="button" class="btn btn-primary">💾 Zapisz konfigurację</button>
+            <button id="test-config" type="button" class="btn">✔ Testuj połączenie</button>
+            <span id="config-status" aria-live="polite"></span>
+          </div>
+        </form>
+      </section>
+
+      <section id="accept" class="panel">
+        <h2>Accept Risk Rules</h2>
+        <p>Zarządzaj regułami akceptacji ryzyka dla podatności</p>
+
+        <div class="toolbar">
+          <button class="btn">⟳ Odśwież listę</button>
+          <button class="btn btn-success" data-open-modal="accept-modal">＋ Dodaj regułę</button>
+          <input type="text" placeholder="ID reguły" />
+          <button class="btn">🔍 Szukaj</button>
+          <input type="text" placeholder="ID do usunięcia" />
+          <button class="btn btn-danger">🗑 Usuń</button>
+          <button class="btn btn-primary">▷ Zastosuj reguły</button>
+        </div>
+
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Plugin ID</th><th>Port</th><th>Protocol</th><th>Repository</th><th>Expires</th><th>Status</th><th>Komentarz</th></tr>
+          </thead>
+          <tbody>
+            <tr><td colspan="8" class="empty">Brak danych. Kliknij "Odśwież listę" aby pobrać reguły.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="recast" class="panel">
+        <h2>Recast Risk Rules</h2>
+        <p>Zarządzaj regułami zmiany oceny ryzyka</p>
+
+        <div class="toolbar">
+          <button class="btn">⟳ Odśwież listę</button>
+          <button class="btn btn-success" data-open-modal="recast-modal">＋ Dodaj regułę</button>
+          <input type="text" placeholder="ID reguły" />
+          <button class="btn">🔍 Szukaj</button>
+          <input type="text" placeholder="ID do usunięcia" />
+          <button class="btn btn-danger">🗑 Usuń</button>
+          <button class="btn btn-primary">▷ Zastosuj reguły</button>
+        </div>
+
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Plugin ID</th><th>Port</th><th>Protocol</th><th>Repository</th><th>Nowa krytyczność</th><th>Status</th><th>Komentarz</th></tr>
+          </thead>
+          <tbody>
+            <tr><td colspan="8" class="empty">Brak danych. Kliknij "Odśwież listę" aby pobrać reguły.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="history" class="panel">
+        <h2>Historia operacji</h2>
+        <p>Log wszystkich operacji wykonanych przez API</p>
+        <div class="toolbar align-right">
+          <button class="btn">⇪ Importuj JSON</button>
+          <button class="btn">⇩ Eksportuj JSON</button>
+          <button class="btn btn-danger">🗑 Wyczyść</button>
+        </div>
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Timestamp</th><th>Metoda</th><th>Endpoint</th><th>Typ reguły</th><th>Status</th><th>Wiadomość</th><th>Szczegóły</th></tr>
+          </thead>
+          <tbody>
+            <tr><td colspan="8" class="empty">Brak operacji w historii.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <footer>Tenable SC Risk Rules Manager - Historia operacji jest przechowywana w localStorage przeglądarki</footer>
+    </main>
+
+    <dialog id="accept-modal" class="modal">
+      <form method="dialog" class="modal-body">
+        <header><h3>Nowa Accept Risk Rule</h3><button>✕</button></header>
+        <div class="split">
+          <label>Plugin ID *<input placeholder="np. 11936" /></label>
+          <label>Port<input placeholder="np. 443" /></label>
+        </div>
+        <div class="split">
+          <label>Protocol<input placeholder="TCP/UDP" /></label>
+          <label>Repository ID<input placeholder="ID repozytorium" /></label>
+        </div>
+        <label>IPs (rozdzielone przecinkami)<textarea placeholder="192.168.1.1, 192.168.1.2"></textarea></label>
+        <label>Data wygaśnięcia<input type="date" /></label>
+        <label>Komentarz<textarea placeholder="Opis reguły..."></textarea></label>
+        <menu><button value="cancel" class="btn">Anuluj</button><button class="btn btn-primary">Utwórz regułę</button></menu>
+      </form>
+    </dialog>
+
+    <dialog id="recast-modal" class="modal">
+      <form method="dialog" class="modal-body">
+        <header><h3>Nowa Recast Risk Rule</h3><button>✕</button></header>
+        <div class="split">
+          <label>Plugin ID *<input placeholder="np. 11936" /></label>
+          <label>Port<input placeholder="np. 443" /></label>
+        </div>
+        <div class="split">
+          <label>Protocol<input placeholder="TCP/UDP" /></label>
+          <label>Repository ID<input placeholder="ID repozytorium" /></label>
+        </div>
+        <label>IPs (rozdzielone przecinkami)<textarea placeholder="192.168.1.1, 192.168.1.2"></textarea></label>
+        <label>Nowa krytyczność *
+          <select><option>Wybierz poziom</option><option>Low</option><option>Medium</option><option>High</option><option>Critical</option></select>
+        </label>
+        <label>Komentarz<textarea placeholder="Opis reguły..."></textarea></label>
+        <menu><button value="cancel" class="btn">Anuluj</button><button class="btn btn-primary">Utwórz regułę</button></menu>
+      </form>
+    </dialog>
+
+    <script src="app.js"></script>
+  </body>
+</html>

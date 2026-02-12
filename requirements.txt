@@ -1,0 +1,1 @@
+# Brak zależności zewnętrznych - aplikacja używa tylko standardowej biblioteki Pythona.
