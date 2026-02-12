@@ -26,24 +26,25 @@
         <h2>Konfiguracja Tenable Security Center</h2>
         <p>Skonfiguruj połączenie z API Tenable SC</p>
 
-        <form class="form-grid">
+        <form class="form-grid" id="config-form">
           <label>Base URL *
-            <input type="text" placeholder="https://sc.company.local" value="1111" />
+            <input id="base-url" type="text" placeholder="https://sc.company.local" />
           </label>
-          <small>Pełny URL bez /rest</small>
+          <small>Pełny URL bez /rest. Tutaj wpisujesz dane API: Base URL + Access Key + Secret Key.</small>
 
           <div class="split">
             <label>Access Key *
-              <input type="password" placeholder="***" value="***" />
+              <input id="access-key" type="password" placeholder="Wpisz Access Key" />
             </label>
             <label>Secret Key *
-              <input type="password" placeholder="***" value="***" />
+              <input id="secret-key" type="password" placeholder="Wpisz Secret Key" />
             </label>
           </div>
 
           <div class="actions">
-            <button type="button" class="btn btn-primary">💾 Zapisz konfigurację</button>
-            <button type="button" class="btn">✔ Testuj połączenie</button>
+            <button id="save-config" type="button" class="btn btn-primary">💾 Zapisz konfigurację</button>
+            <button id="test-config" type="button" class="btn">✔ Testuj połączenie</button>
+            <span id="config-status" aria-live="polite"></span>
           </div>
         </form>
       </section>

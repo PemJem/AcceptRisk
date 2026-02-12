@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI do operacji Recast/Accept Risk przez API Tenable.sc z konwersją dat Unix↔Warszawa."""
+"""Tenable.sc AcceptRiskRule / RecastRiskRule CLI."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ import ssl
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Dict, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 WARSAW_TZ = ZoneInfo("Europe/Warsaw")
@@ -28,9 +28,7 @@ class TenableSCConfig:
 
 
 class TenableSCClient:
-    """Lekki klient Tenable.sc oparty o stdlib urllib."""
-
-    DATE_FIELDS = {"expirationDate", "expires", "expiration", "expiry", "expirationTime"}
+    DATE_KEYS = {"expires", "expirationDate", "expiration", "expiry", "expirationTime"}
 
     def __init__(self, config: TenableSCConfig) -> None:
         self.config = config
@@ -46,33 +44,45 @@ class TenableSCClient:
             ] = f"accessKey={config.access_key}; secretKey={config.secret_key}"
 
     @staticmethod
-    def date_to_unix_warsaw(date_str: str) -> int:
-        """Konwertuje datę YYYY-MM-DD (bez czasu) na Unix timestamp 00:00:00 Europe/Warsaw."""
-        dt = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=WARSAW_TZ)
-        return int(dt.timestamp())
-
-    @staticmethod
     def unix_to_warsaw_date(unix_value: int | str) -> str:
-        """Konwertuje Unix timestamp na datę YYYY-MM-DD w strefie Europe/Warsaw."""
         ts = int(unix_value)
         return datetime.fromtimestamp(ts, tz=WARSAW_TZ).strftime("%Y-%m-%d")
 
+    @staticmethod
+    def date_to_warsaw_iso_utc(date_str: str) -> str:
+        """YYYY-MM-DD -> ISO 8601 UTC na koniec dnia warszawskiego."""
+        dt_local = datetime.strptime(date_str, "%Y-%m-%d").replace(
+            hour=23, minute=59, second=59, tzinfo=WARSAW_TZ
+        )
+        dt_utc = dt_local.astimezone(timezone.utc)
+        return dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    @staticmethod
+    def iso_to_warsaw_date(iso_value: str) -> Optional[str]:
+        try:
+            dt = datetime.fromisoformat(iso_value.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(WARSAW_TZ).strftime("%Y-%m-%d")
+        except ValueError:
+            return None
+
     def _normalize_dates_in_response(self, data: Any) -> Any:
-        """Rekurencyjnie zamienia daty unixowe na YYYY-MM-DD (Warszawa) w odpowiedzi API."""
         if isinstance(data, list):
             return [self._normalize_dates_in_response(item) for item in data]
 
         if isinstance(data, dict):
-            normalized: Dict[str, Any] = {}
+            out: Dict[str, Any] = {}
             for key, value in data.items():
-                if (
-                    key in self.DATE_FIELDS
-                    and value is not None
-                    and str(value).isdigit()
-                ):
-                    normalized[f"{key}WarsawDate"] = self.unix_to_warsaw_date(value)
-                normalized[key] = self._normalize_dates_in_response(value)
-            return normalized
+                if key in self.DATE_KEYS and value is not None:
+                    if isinstance(value, (int, float)) or str(value).isdigit():
+                        out[f"{key}WarsawDate"] = self.unix_to_warsaw_date(value)
+                    elif isinstance(value, str):
+                        converted = self.iso_to_warsaw_date(value)
+                        if converted:
+                            out[f"{key}WarsawDate"] = converted
+                out[key] = self._normalize_dates_in_response(value)
+            return out
 
         return data
 
@@ -90,16 +100,12 @@ class TenableSCClient:
         method: str,
         path: str,
         payload: Optional[Dict[str, Any]] = None,
-        extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         url = f"{self.config.base_url}{path}"
         headers = dict(self._default_headers)
 
         if self._token:
             headers["X-SecurityCenter"] = self._token
-
-        if extra_headers:
-            headers.update(extra_headers)
 
         data = None
         if payload is not None:
@@ -123,16 +129,13 @@ class TenableSCClient:
             return
 
         if not (self.config.username and self.config.password):
-            raise ValueError(
-                "Podaj ACCESS/SECRET key albo USERNAME/PASSWORD dla Tenable.sc."
-            )
+            raise ValueError("Podaj ACCESS/SECRET key albo USERNAME/PASSWORD.")
 
         response = self._request(
             "POST",
             "/rest/token",
             payload={"username": self.config.username, "password": self.config.password},
         )
-
         token = response.get("response", {}).get("token")
         if not token:
             raise RuntimeError(f"Brak tokena w odpowiedzi: {response}")
@@ -146,52 +149,94 @@ class TenableSCClient:
             finally:
                 self._token = None
 
-    def recast_risk(
+    def add_accept_risk_rule(
         self,
-        vulnerability_id: int,
-        recast_id: int,
-        comment: str,
-        expires_at: Optional[str] = None,
+        plugin_ids: List[int],
+        repository_ids: List[int],
+        comment: Optional[str] = None,
+        expires_date: Optional[str] = None,
+        host_ids: Optional[List[int]] = None,
+        asset_ids: Optional[List[int]] = None,
+        port: Optional[int] = None,
+        protocol: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Tworzy/aktualizuje regułę Recast Risk i wysyła datę wygaśnięcia jako Unix (Warszawa)."""
         payload: Dict[str, Any] = {
-            "vulnerabilityId": vulnerability_id,
-            "recastRisk": recast_id,
-            "comments": comment,
+            "pluginID": plugin_ids[0] if len(plugin_ids) == 1 else plugin_ids,
+            "repositoryIDs": repository_ids,
         }
-        if expires_at:
-            payload["expirationDate"] = self.date_to_unix_warsaw(expires_at)
+        if comment:
+            payload["comment"] = comment
+        if expires_date:
+            payload["expires"] = self.date_to_warsaw_iso_utc(expires_date)
+        if host_ids:
+            payload["hostIDs"] = host_ids
+        if asset_ids:
+            payload["assetIDs"] = asset_ids
+        if port is not None:
+            payload["port"] = port
+        if protocol:
+            payload["protocol"] = protocol.lower()
 
-        return self._request("POST", "/rest/recastRisk", payload=payload)
+        return self._request("POST", "/rest/acceptRiskRule", payload=payload)
 
-    def accept_risk(
+    def add_recast_risk_rule(
         self,
-        vulnerability_id: int,
-        reason: str,
-        expires_at: Optional[str] = None,
+        plugin_ids: List[int],
+        repository_ids: List[int],
+        severity: int,
+        comment: Optional[str] = None,
+        expires_date: Optional[str] = None,
+        host_ids: Optional[List[int]] = None,
+        asset_ids: Optional[List[int]] = None,
+        port: Optional[int] = None,
+        protocol: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Tworzy/aktualizuje regułę Accept Risk i wysyła datę wygaśnięcia jako Unix (Warszawa)."""
         payload: Dict[str, Any] = {
-            "vulnerabilityId": vulnerability_id,
-            "reason": reason,
+            "pluginID": plugin_ids[0] if len(plugin_ids) == 1 else plugin_ids,
+            "repositoryIDs": repository_ids,
+            "severity": severity,
         }
-        if expires_at:
-            payload["expirationDate"] = self.date_to_unix_warsaw(expires_at)
+        if comment:
+            payload["comment"] = comment
+        if expires_date:
+            payload["expires"] = self.date_to_warsaw_iso_utc(expires_date)
+        if host_ids:
+            payload["hostIDs"] = host_ids
+        if asset_ids:
+            payload["assetIDs"] = asset_ids
+        if port is not None:
+            payload["port"] = port
+        if protocol:
+            payload["protocol"] = protocol.lower()
 
-        return self._request("POST", "/rest/acceptRisk", payload=payload)
+        return self._request("POST", "/rest/recastRiskRule", payload=payload)
 
-    def get_accept_risk(self) -> Dict[str, Any]:
-        """Pobiera reguły Accept Risk (GET) i zwraca z dodatkowymi polami *WarsawDate."""
-        return self._request("GET", "/rest/acceptRisk")
+    def get_accept_risk_rules(self) -> Dict[str, Any]:
+        return self._request("GET", "/rest/acceptRiskRule")
 
-    def get_recast_risk(self) -> Dict[str, Any]:
-        """Pobiera reguły Recast Risk (GET) i zwraca z dodatkowymi polami *WarsawDate."""
-        return self._request("GET", "/rest/recastRisk")
+    def get_recast_risk_rules(self) -> Dict[str, Any]:
+        return self._request("GET", "/rest/recastRiskRule")
+
+    def delete_accept_risk_rule(self, rule_id: int) -> Dict[str, Any]:
+        return self._request("DELETE", f"/rest/acceptRiskRule/{rule_id}")
+
+    def delete_recast_risk_rule(self, rule_id: int) -> Dict[str, Any]:
+        return self._request("DELETE", f"/rest/recastRiskRule/{rule_id}")
+
+
+def parse_int_list(raw: str) -> List[int]:
+    values = [item.strip() for item in raw.split(",") if item.strip()]
+    if not values:
+        raise argparse.ArgumentTypeError("Lista nie może być pusta")
+    try:
+        return [int(item) for item in values]
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("Wartości muszą być liczbami całkowitymi") from exc
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Tenable.sc CLI: recast i accept risk po API + konwersja dat Unix↔Warszawa"
+        description="Tenable.sc CLI: AcceptRiskRule / RecastRiskRule + konwersje dat do Warszawy"
     )
     parser.add_argument(
         "--base-url",
@@ -202,33 +247,39 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--secret-key", default=os.getenv("TENABLE_SC_SECRET_KEY"))
     parser.add_argument("--username", default=os.getenv("TENABLE_SC_USERNAME"))
     parser.add_argument("--password", default=os.getenv("TENABLE_SC_PASSWORD"))
-    parser.add_argument(
-        "--insecure",
-        action="store_true",
-        help="Wyłącza weryfikację certyfikatu SSL (tylko testowo).",
-    )
+    parser.add_argument("--insecure", action="store_true")
 
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=True)
 
-    recast = subparsers.add_parser("recast", help="Recast risk dla podatności")
-    recast.add_argument("--vulnerability-id", type=int, required=True)
-    recast.add_argument("--recast-id", type=int, required=True)
-    recast.add_argument("--comment", required=True)
-    recast.add_argument(
-        "--expires-at",
-        help="Data wygaśnięcia (YYYY-MM-DD), konwertowana do Unix timestamp (Europe/Warsaw).",
-    )
+    add_accept = sub.add_parser("add-accept", help="Dodaj AcceptRiskRule")
+    add_accept.add_argument("--plugin-ids", required=True, type=parse_int_list)
+    add_accept.add_argument("--repository-ids", required=True, type=parse_int_list)
+    add_accept.add_argument("--comment")
+    add_accept.add_argument("--expires-date", help="YYYY-MM-DD (bez czasu)")
+    add_accept.add_argument("--host-ids", type=parse_int_list)
+    add_accept.add_argument("--asset-ids", type=parse_int_list)
+    add_accept.add_argument("--port", type=int)
+    add_accept.add_argument("--protocol", choices=["tcp", "udp", "TCP", "UDP"])
 
-    accept = subparsers.add_parser("accept", help="Accept risk dla podatności")
-    accept.add_argument("--vulnerability-id", type=int, required=True)
-    accept.add_argument("--reason", required=True)
-    accept.add_argument(
-        "--expires-at",
-        help="Data wygaśnięcia (YYYY-MM-DD), konwertowana do Unix timestamp (Europe/Warsaw).",
-    )
+    add_recast = sub.add_parser("add-recast", help="Dodaj RecastRiskRule")
+    add_recast.add_argument("--plugin-ids", required=True, type=parse_int_list)
+    add_recast.add_argument("--repository-ids", required=True, type=parse_int_list)
+    add_recast.add_argument("--severity", type=int, choices=[0, 1, 2, 3, 4], required=True)
+    add_recast.add_argument("--comment")
+    add_recast.add_argument("--expires-date", help="YYYY-MM-DD (bez czasu)")
+    add_recast.add_argument("--host-ids", type=parse_int_list)
+    add_recast.add_argument("--asset-ids", type=parse_int_list)
+    add_recast.add_argument("--port", type=int)
+    add_recast.add_argument("--protocol", choices=["tcp", "udp", "TCP", "UDP"])
 
-    subparsers.add_parser("get-accept", help="Pobierz reguły Accept Risk (GET)")
-    subparsers.add_parser("get-recast", help="Pobierz reguły Recast Risk (GET)")
+    sub.add_parser("get-accept", help="Pobierz AcceptRiskRule")
+    sub.add_parser("get-recast", help="Pobierz RecastRiskRule")
+
+    del_accept = sub.add_parser("delete-accept", help="Usuń AcceptRiskRule")
+    del_accept.add_argument("--id", type=int, required=True)
+
+    del_recast = sub.add_parser("delete-recast", help="Usuń RecastRiskRule")
+    del_recast.add_argument("--id", type=int, required=True)
 
     return parser
 
@@ -237,37 +288,51 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
 
-    config = TenableSCConfig(
-        base_url=args.base_url.rstrip("/"),
-        access_key=args.access_key,
-        secret_key=args.secret_key,
-        username=args.username,
-        password=args.password,
-        verify_ssl=not args.insecure,
+    client = TenableSCClient(
+        TenableSCConfig(
+            base_url=args.base_url.rstrip("/"),
+            access_key=args.access_key,
+            secret_key=args.secret_key,
+            username=args.username,
+            password=args.password,
+            verify_ssl=not args.insecure,
+        )
     )
-
-    client = TenableSCClient(config)
 
     try:
         client.authenticate()
 
-        if args.command == "recast":
-            result = client.recast_risk(
-                vulnerability_id=args.vulnerability_id,
-                recast_id=args.recast_id,
+        if args.command == "add-accept":
+            result = client.add_accept_risk_rule(
+                plugin_ids=args.plugin_ids,
+                repository_ids=args.repository_ids,
                 comment=args.comment,
-                expires_at=args.expires_at,
+                expires_date=args.expires_date,
+                host_ids=args.host_ids,
+                asset_ids=args.asset_ids,
+                port=args.port,
+                protocol=args.protocol,
             )
-        elif args.command == "accept":
-            result = client.accept_risk(
-                vulnerability_id=args.vulnerability_id,
-                reason=args.reason,
-                expires_at=args.expires_at,
+        elif args.command == "add-recast":
+            result = client.add_recast_risk_rule(
+                plugin_ids=args.plugin_ids,
+                repository_ids=args.repository_ids,
+                severity=args.severity,
+                comment=args.comment,
+                expires_date=args.expires_date,
+                host_ids=args.host_ids,
+                asset_ids=args.asset_ids,
+                port=args.port,
+                protocol=args.protocol,
             )
         elif args.command == "get-accept":
-            result = client.get_accept_risk()
+            result = client.get_accept_risk_rules()
         elif args.command == "get-recast":
-            result = client.get_recast_risk()
+            result = client.get_recast_risk_rules()
+        elif args.command == "delete-accept":
+            result = client.delete_accept_risk_rule(args.id)
+        elif args.command == "delete-recast":
+            result = client.delete_recast_risk_rule(args.id)
         else:
             parser.error("Nieznana komenda")
             return 2

@@ -1,64 +1,95 @@
 # Tenable SC Risk Rules Manager
 
 Projekt zawiera:
-- frontend layout (HTML/CSS/JS) odwzorowujący widoki aplikacji,
-- CLI `tenable_sc_risk_app.py` do operacji AcceptRisk/RecastRisk po API Tenable.sc.
+- **UI layout** (`index.html`, `styles.css`, `app.js`) do zarządzania regułami,
+- **CLI** (`tenable_sc_risk_app.py`) do pracy z API Tenable.sc.
 
-## Layout UI
+## Gdzie wpisać Access Key i Secret Key?
 
-Uruchom statyczny podgląd:
+### W UI (przeglądarka)
+W zakładce **Konfiguracja** są pola:
+- `Base URL`
+- `Access Key`
+- `Secret Key`
+
+Po wpisaniu kliknij **Zapisz konfigurację** – dane są zapisane lokalnie w `localStorage` przeglądarki.
+
+### W CLI
+Podaj klucze przez argumenty:
+
+```bash
+--access-key YOUR_ACCESS_KEY --secret-key YOUR_SECRET_KEY
+```
+
+albo przez zmienne środowiskowe:
+
+- `TENABLE_SC_ACCESS_KEY`
+- `TENABLE_SC_SECRET_KEY`
+- `TENABLE_SC_BASE_URL`
+
+## Endpointy obsługiwane w CLI
+
+- `POST /rest/acceptRiskRule`
+- `POST /rest/recastRiskRule`
+- `GET /rest/acceptRiskRule`
+- `GET /rest/recastRiskRule`
+- `DELETE /rest/acceptRiskRule/{id}`
+- `DELETE /rest/recastRiskRule/{id}`
+
+## Daty (wymaganie: tylko data bez czasu + konwersja Warszawa)
+
+CLI przyjmuje `--expires-date` jako `YYYY-MM-DD` (bez czasu), a następnie:
+- przy `POST` konwertuje datę do ISO 8601 UTC (`expires`) na podstawie końca dnia w strefie `Europe/Warsaw`,
+- przy `GET` i innych odpowiedziach dodaje pole pomocnicze `expiresWarsawDate` (oraz podobne dla innych pól dat),
+  konwertując zarówno Unix timestamp, jak i ISO na datę warszawską `YYYY-MM-DD`.
+
+## Przykłady CLI
+
+### 1) Dodanie AcceptRiskRule
+
+```bash
+python3 tenable_sc_risk_app.py add-accept \
+  --base-url https://sc.company.local \
+  --access-key YOUR_ACCESS_KEY \
+  --secret-key YOUR_SECRET_KEY \
+  --plugin-ids 19506 \
+  --repository-ids 1,3 \
+  --comment "Akceptacja ryzyka do czasu modernizacji" \
+  --expires-date 2026-12-31
+```
+
+### 2) Dodanie RecastRiskRule
+
+```bash
+python3 tenable_sc_risk_app.py add-recast \
+  --base-url https://sc.company.local \
+  --access-key YOUR_ACCESS_KEY \
+  --secret-key YOUR_SECRET_KEY \
+  --plugin-ids 33812 \
+  --repository-ids 1 \
+  --severity 1 \
+  --comment "False positive" \
+  --expires-date 2026-06-30
+```
+
+### 3) Pobranie reguł
+
+```bash
+python3 tenable_sc_risk_app.py get-accept --base-url https://sc.company.local --access-key YOUR_ACCESS_KEY --secret-key YOUR_SECRET_KEY
+python3 tenable_sc_risk_app.py get-recast --base-url https://sc.company.local --access-key YOUR_ACCESS_KEY --secret-key YOUR_SECRET_KEY
+```
+
+### 4) Usunięcie reguł
+
+```bash
+python3 tenable_sc_risk_app.py delete-accept --base-url https://sc.company.local --access-key YOUR_ACCESS_KEY --secret-key YOUR_SECRET_KEY --id 123
+python3 tenable_sc_risk_app.py delete-recast --base-url https://sc.company.local --access-key YOUR_ACCESS_KEY --secret-key YOUR_SECRET_KEY --id 456
+```
+
+## Uruchomienie UI
 
 ```bash
 python3 -m http.server 8000
 ```
 
-Następnie otwórz `http://localhost:8000`.
-
-## CLI API + konwersja dat Unix ↔ Warszawa
-
-Skrypt: `tenable_sc_risk_app.py`
-
-### Najważniejsze założenie dat
-
-Dla `AcceptRisk` i `RecastRisk` system:
-1. **przy wysyłce** (`accept`, `recast`) przyjmuje datę w formacie `YYYY-MM-DD` (bez czasu),
-2. konwertuje ją do **Unix timestamp** dla godziny `00:00:00` w strefie `Europe/Warsaw`,
-3. **przy odczycie** (`get-accept`, `get-recast`) konwertuje unixowe pola dat (`expirationDate`, `expires`, itd.) do dodatkowych pól `*WarsawDate` z datą `YYYY-MM-DD`.
-
-### Przykłady
-
-Accept Risk z datą:
-
-```bash
-python3 tenable_sc_risk_app.py accept \
-  --base-url https://sc.company.local \
-  --access-key ... \
-  --secret-key ... \
-  --vulnerability-id 12345 \
-  --reason "Akceptacja ryzyka" \
-  --expires-at 2026-12-31
-```
-
-Recast Risk z datą:
-
-```bash
-python3 tenable_sc_risk_app.py recast \
-  --base-url https://sc.company.local \
-  --access-key ... \
-  --secret-key ... \
-  --vulnerability-id 12345 \
-  --recast-id 3 \
-  --comment "Zmiana klasyfikacji" \
-  --expires-at 2026-12-31
-```
-
-Pobranie reguł z konwersją dat do Warszawy:
-
-```bash
-python3 tenable_sc_risk_app.py get-accept --base-url https://sc.company.local --access-key ... --secret-key ...
-python3 tenable_sc_risk_app.py get-recast --base-url https://sc.company.local --access-key ... --secret-key ...
-```
-
-## Uwaga
-
-Endpointy i payloady Tenable.sc mogą się różnić zależnie od wersji. W razie potrzeby dostosuj metody w `TenableSCClient`.
+Otwórz `http://localhost:8000`.
